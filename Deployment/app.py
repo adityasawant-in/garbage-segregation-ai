@@ -1,58 +1,93 @@
-import time
+import os
 import streamlit as st
 import numpy as np
 from PIL import Image
 import urllib.request
-from utils import *
 
-labels = gen_labels()
+from utils import (
+    gen_labels,
+    preprocess,
+    model_arc,
+    reduce_reuse_recycle
+)
 
-html_temp = '''
-    <div style =  padding-bottom: 20px; padding-top: 20px; padding-left: 5px; padding-right: 5px">
-    <center><h1>Garbage Segregation</h1></center>
-    
-    </div>
-    '''
+# ---------------------------------
+# Page config
+# ---------------------------------
+st.set_page_config(
+    page_title="Garbage Segregation",
+    layout="centered"
+)
 
-st.markdown(html_temp, unsafe_allow_html=True)
-html_temp = '''
-    <div>
-    <h2></h2>
-    <center><h3>Please upload Waste Image to find its Category</h3></center>
-    </div>
-    '''
-st.set_option('deprecation.showfileUploaderEncoding', False)
-st.markdown(html_temp, unsafe_allow_html=True)
-opt = st.selectbox("How do you want to upload the image for classification?\n", ('Please Select', 'Upload image via link', 'Upload image from device'))
-if opt == 'Upload image from device':
-    file = st.file_uploader('Select', type = ['jpg', 'png', 'jpeg'])
-    st.set_option('deprecation.showfileUploaderEncoding', False)
-    if file is not None:
+# ---------------------------------
+# Paths
+# ---------------------------------
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MODEL_PATH = os.path.join(BASE_DIR, "weights", "model.h5")
+
+# ---------------------------------
+# Load labels
+# ---------------------------------
+@st.cache_data
+def load_labels():
+    return gen_labels()
+
+labels = load_labels()
+
+# ---------------------------------
+# Load trained model
+# ---------------------------------
+@st.cache_resource
+def load_model():
+    model = model_arc(num_classes=len(labels))
+    model.load_weights(MODEL_PATH)
+    return model
+
+model = load_model()
+
+# ---------------------------------
+# UI
+# ---------------------------------
+st.markdown("<center><h1>♻️ Garbage Segregation System</h1></center>", unsafe_allow_html=True)
+st.markdown("<center><h3>Upload a waste image to classify and get disposal guidance</h3></center>", unsafe_allow_html=True)
+
+# ---------------------------------
+# Image input
+# ---------------------------------
+image = None
+option = st.selectbox(
+    "Choose image source",
+    ("Select", "Upload from device", "Upload via URL")
+)
+
+if option == "Upload from device":
+    file = st.file_uploader("Choose an image", type=["jpg", "png", "jpeg"])
+    if file:
         image = Image.open(file)
 
-elif opt == 'Upload image via link':
+elif option == "Upload via URL":
+    url = st.text_input("Enter image URL")
+    if st.button("Load Image"):
+        try:
+            image = Image.open(urllib.request.urlopen(url))
+        except:
+            st.error("❌ Invalid image URL")
 
-  try:
-    img = st.text_input('Enter the Image Address')
-    image = Image.open(urllib.request.urlopen(img))
-    
-  except:
-    if st.button('Submit'):
-      show = st.error("Please Enter a valid Image Address!")
-      time.sleep(4)
-      show.empty()
+# ---------------------------------
+# Prediction
+# ---------------------------------
+if image is not None:
+    st.image(image, width=300, caption="Uploaded Image")
 
-try:
-  if image is not None:
-    st.image(image, width = 300, caption = 'Uploaded Image')
-    if st.button('Predict'):
-        img = preprocess(image)
+    if st.button("Predict"):
+        with st.spinner("Analyzing image..."):
+            img = preprocess(image)
+            prediction = model.predict(img)
 
-        model = model_arc()
-        model.load_weights("../weights/model.h5")
+            class_index = np.argmax(prediction[0])
+            class_name = labels[class_index]
 
-        prediction = model.predict(img[np.newaxis, ...])
-        st.info('Hey! The uploaded image has been classified as " {} waste " '.format(labels[np.argmax(prediction[0], axis=-1)]))
-except Exception as e:
-  st.info(e)
-  pass
+            action, message = reduce_reuse_recycle(class_name)
+
+            st.success(f"🗑️ Waste Type: **{class_name.upper()}**")
+            st.info(f"{action} → {message}")
